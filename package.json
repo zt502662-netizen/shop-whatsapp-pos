@@ -1,0 +1,17 @@
+{
+  "name": "shop-whatsapp-pos",
+  "version": "1.0.0",
+  "description": "WhatsApp Voice-to-Bill, Checking Code, Hisab-Kitab & Thermal Print POS System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "mongoose": "^8.8.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
