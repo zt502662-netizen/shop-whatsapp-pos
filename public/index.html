@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dukan Billing, Checking Code &amp; Hisab-Kitab POS</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: #f1f5f9; color: #0f172a; }
+    header { background: #1e3a5f; color: white; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header h1 { margin: 0; font-size: 20px; }
+    .container { max-width: 1220px; margin: 20px auto; padding: 0 16px; display: grid; grid-template-columns: 2.1fr 1fr; gap: 20px; }
+    @media (max-width: 900px) { .container { grid-template-columns: 1fr; } }
+    .card { background: white; border-radius: 12px; padding: 18px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 16px; }
+    .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+    @media (max-width: 750px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+    .stat-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; text-align: center; }
+    .stat-num { font-size: 20px; font-weight: 700; color: #1e3a5f; }
+    .stat-label { font-size: 11px; color: #64748b; margin-top: 4px; }
+    select, input, button { padding: 9px 11px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 13px; }
+    button { cursor: pointer; font-weight: 600; border: none; }
+    .btn-primary { background: #1e3a5f; color: white; }
+    .btn-print { background: #0f766e; color: white; padding: 6px 10px; font-size: 12px; margin-right: 4px; }
+    .btn-pay { background: #dcfce7; color: #166534; padding: 6px 10px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    th { color: #475569; font-weight: 600; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; display: inline-block; }
+    .badge-paid { background: #dcfce7; color: #15803d; }
+    .badge-udhaar { background: #fee2e2; color: #b91c1c; }
+    .badge-voice { background: #e0f2fe; color: #0369a1; }
+    .form-group { margin-bottom: 10px; }
+    .form-group label { display: block; font-size: 12px; color: #475569; margin-bottom: 4px; font-weight: 600; }
+    .form-group input, .form-group select { width: 100%; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #0f172a; }
+    .cal-box { max-width: 1220px; margin: 0 auto 30px; padding: 0 16px; }
+    #lockScreen { position: fixed; inset: 0; background: #0f172a; display: flex; align-items: center; justify-content: center; z-index: 9999; }
+    .lock-card { background: white; padding: 28px; border-radius: 14px; width: 320px; text-align: center; }
+  </style>
+</head>
+<body>
+  <!-- Security PIN Lock Screen -->
+  <div id="lockScreen">
+    <div class="lock-card">
+      <h2>🔐 Shop Security PIN</h2>
+      <p style="font-size:13px;color:#64748b;">Hisab-Kitab aur Bills dekhne ke liye PIN dalein (Default: 1234)</p>
+      <input type="password" id="pinInput" placeholder="Enter PIN" style="width:100%;margin-bottom:12px;text-align:center;font-size:18px;" />
+      <button class="btn-primary" style="width:100%;" onclick="unlockShop()">Unlock Dashboard</button>
+      <div id="pinErr" style="color:#b91c1c;font-size:12px;margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <header>
+    <div>
+      <h1 id="shopTitle">Dukan Billing &amp; Hisab-Kitab</h1>
+      <small>WhatsApp Voice-to-Bill + Checking Code + Thermal Print</small>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <input type="date" id="datePicker" />
+    </div>
+  </header>
+
+  <div class="container">
+    <div>
+      <div class="card">
+        <div class="stats">
+          <div class="stat-box"><div class="stat-num" id="stBills">0</div><div class="stat-label">Aaj ke Bills</div></div>
+          <div class="stat-box"><div class="stat-num" id="stSale">Rs. 0</div><div class="stat-label">Total Sale</div></div>
+          <div class="stat-box"><div class="stat-num" id="stCash" style="color:#15803d;">Rs. 0</div><div class="stat-label">Cash Wasool</div></div>
+          <div class="stat-box"><div class="stat-num" id="stUdhaar" style="color:#b91c1c;">Rs. 0</div><div class="stat-label">Udhaar Baqi</div></div>
+          <div class="stat-box"><div class="stat-num" id="stExp" style="color:#b45309;">Rs. 0</div><div class="stat-label">Aaj ka Kharcha</div></div>
+        </div>
+
+        <h2>🧾 Bills &amp; Voice Note Logs</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Checking Code &amp; Time</th>
+              <th>Source / Voice Note</th>
+              <th>Customer</th>
+              <th>Items</th>
+              <th>Total / Status</th>
+              <th>Print / Action</th>
+            </tr>
+          </thead>
+          <tbody id="billsList"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>➕ Counter Par Naya Bill</h2>
+        <div class="form-group">
+          <label>Customer Ka Naam</label>
+          <input type="text" id="cName" placeholder="e.g. Bilal Ahmed" />
+        </div>
+        <div class="form-group">
+          <label>Item Select &amp; Quantity</label>
+          <div style="display:flex;gap:6px;">
+            <select id="cItem"></select>
+            <input type="number" id="cQty" value="1" min="0.25" step="0.25" style="width:75px;" />
+            <button class="btn-primary" onclick="addCounterItem()">+</button>
+          </div>
+        </div>
+        <div id="cartBox" style="font-size:12px;margin-bottom:10px;color:#334155;"></div>
+        <div class="form-group">
+          <label>Payment Type</label>
+          <select id="cPayType">
+            <option value="paid">Cash Paid</option>
+            <option value="udhaar">Udhaar (Baqi Khata)</option>
+          </select>
+        </div>
+        <button class="btn-primary" style="width:100%;" onclick="saveCounterBill()">Save &amp; Generate Bill</button>
+      </div>
+
+      <div class="card">
+        <h2>💸 Aaj ka Kharcha (Expense)</h2>
+        <div style="display:flex;gap:6px;margin-bottom:8px;">
+          <input type="text" id="expTitle" placeholder="e.g. Bijli / Chai" style="flex:1;" />
+          <input type="number" id="expAmt" placeholder="Rs." style="width:85px;" />
+          <button class="btn-primary" onclick="saveExpense()">Add</button>
+        </div>
+        <div id="expList" style="font-size:12px;color:#475569;"></div>
+      </div>
+
+      <div class="card">
+        <h2>📦 Rate List Update Karein</h2>
+        <div style="display:flex;gap:6px;margin-bottom:8px;">
+          <input type="text" id="itemName" placeholder="Item (e.g. Aalu)" style="flex:1;" />
+          <input type="text" id="itemUnit" placeholder="kg/pcs" style="width:65px;" />
+          <input type="number" id="itemRate" placeholder="Rate" style="width:75px;" />
+          <button class="btn-primary" onclick="saveRateItem()">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cal-box">
+    <div class="card">
+      <button class="btn-primary" style="width:100%;padding:12px;" onclick="toggleCalendar()">
+        📅 Daily Hisab-Kitab Calendar (Har Tareekh ki Sale, Cash, Udhaar aur Kharcha)
+      </button>
+      <div id="calendarSec" style="display:none;margin-top:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Tareekh</th>
+              <th>Bills</th>
+              <th>Total Sale</th>
+              <th>Cash Wasool</th>
+              <th>Udhaar</th>
+              <th>Kharcha</th>
+              <th>Open</th>
+            </tr>
+          </thead>
+          <tbody id="calBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
+    document.getElementById('datePicker').value = todayStr;
+    let currentData = null;
+    let cart = [];
+
+    if (sessionStorage.getItem('shop_unlocked') === '1') {
+      document.getElementById('lockScreen').style.display = 'none';
+    }
+
+    async function unlockShop() {
+      const pin = document.getElementById('pinInput').value;
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin })
+      });
+      if (res.ok) {
+        sessionStorage.setItem('shop_unlocked', '1');
+        document.getElementById('lockScreen').style.display = 'none';
+      } else {
+        document.getElementById('pinErr').textContent = 'Galat PIN! Dobara koshish karein.';
+      }
+    }
+
+    async function loadDashboard() {
+      const date = document.getElementById('datePicker').value;
+      const res = await fetch(`/api/dashboard?date=${date}`);
+      const data = await res.json();
+      currentData = data;
+
+      document.getElementById('shopTitle').textContent = data.settings.shopName;
+      document.getElementById('stBills').textContent = data.stats.billCount;
+      document.getElementById('stSale').textContent = 'Rs. ' + data.stats.totalSale;
+      document.getElementById('stCash').textContent = 'Rs. ' + data.stats.totalCash;
+      document.getElementById('stUdhaar').textContent = 'Rs. ' + data.stats.totalUdhaar;
+      document.getElementById('stExp').textContent = 'Rs. ' + data.stats.totalExpense;
+
+      const cItem = document.getElementById('cItem');
+      cItem.innerHTML = data.items.map(i => `<option value="${i.id}">${i.name} (Rs.${i.rate}/${i.unit})</option>`).join('');
+
+      const tbody = document.getElementById('billsList');
+      if (data.bills.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#64748b;">Is tareekh ka koi bill nahi hai.</td></tr>';
+      } else {
+        tbody.innerHTML = data.bills.map(b => {
+          const itemsHtml = b.items.map(it => `${it.name} (${it.qty}${it.unit}) = Rs.${it.total}`).join('<br>');
+          const statusCls = b.status === 'PAID' ? 'badge-paid' : 'badge-udhaar';
+          const voiceNote = b.rawMessage ? `<div style="font-size:11px;color:#475569;margin-top:3px;">"${b.rawMessage}"</div>` : '';
+          return `
+            <tr>
+              <td><strong>${b.checkingCode}</strong><br><small style="color:#64748b;">${b.date} ${b.time}</small></td>
+              <td><span class="badge badge-voice">${b.source}</span>${voiceNote}</td>
+              <td><strong>${b.customerName}</strong><br><small>${b.customerPhone}</small></td>
+              <td style="font-size:12px;">${itemsHtml}</td>
+              <td><strong>Rs. ${b.grandTotal}</strong><br><span class="badge ${statusCls}">${b.status}${b.udhaarAmount > 0 ? ' (Rs.' + b.udhaarAmount + ')' : ''}</span></td>
+              <td>
+                <button class="btn-print" onclick="printBill('${b.id}')">🖨️ Print</button>
+                ${b.udhaarAmount > 0 ? `<button class="btn-pay" onclick="payBill('${b.id}')">💰 Wasool</button>` : ''}
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('expList').innerHTML = data.expenses.map(e => `<div>• ${e.title}: <strong>Rs. ${e.amount}</strong> (${e.time})</div>`).join('');
+    }
+
+    function addCounterItem() {
+      const id = document.getElementById('cItem').value;
+      const qty = Number(document.getElementById('cQty').value) || 1;
+      const item = currentData.items.find(i => i.id === id);
+      if (!item) return;
+      cart.push({ name: item.name, qty, unit: item.unit, rate: item.rate });
+      renderCart();
+    }
+
+    function renderCart() {
+      const total = cart.reduce((s, c) => s + Math.round(c.qty * c.rate), 0);
+      document.getElementById('cartBox').innerHTML = cart.map((c, idx) => `${idx+1}. ${c.name} x${c.qty} = Rs.${Math.round(c.qty*c.rate)}`).join('<br>') + (cart.length ? `<br><strong>Total: Rs. ${total}</strong>` : '');
+    }
+
+    async function saveCounterBill() {
+      if (cart.length === 0) return alert('Pehle item add karein!');
+      await fetch('/api/bills', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: document.getElementById('cName').value || 'Walk-in Customer',
+          items: cart,
+          paymentType: document.getElementById('cPayType').value
+        })
+      });
+      cart = [];
+      document.getElementById('cName').value = '';
+      renderCart();
+      loadDashboard();
+    }
+
+    async function payBill(id) {
+      await fetch(`/api/bills/${id}/pay`, { method: 'POST' });
+      loadDashboard();
+    }
+
+    async function saveExpense() {
+      const title = document.getElementById('expTitle').value;
+      const amount = document.getElementById('expAmt').value;
+      if (!title || !amount) return;
+      await fetch('/api/expenses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, amount })
+      });
+      document.getElementById('expTitle').value = '';
+      document.getElementById('expAmt').value = '';
+      loadDashboard();
+    }
+
+    async function saveRateItem() {
+      const name = document.getElementById('itemName').value;
+      const unit = document.getElementById('itemUnit').value || 'kg';
+      const rate = document.getElementById('itemRate').value;
+      if (!name || !rate) return;
+      await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, unit, rate })
+      });
+      document.getElementById('itemName').value = '';
+      document.getElementById('itemRate').value = '';
+      loadDashboard();
+    }
+
+    function printBill(billId) {
+      const b = currentData.bills.find(x => x.id === billId);
+      if (!b) return;
+      const win = window.open('', '', 'width=360,height=600');
+      const rows = b.items.map(it => `<tr><td>${it.name} (${it.qty}${it.unit})</td><td style="text-align:right;">Rs.${it.total}</td></tr>`).join('');
+      win.document.write(`
+        <html><head><title>${b.checkingCode}</title>
+        <style>
+          body { font-family: monospace; width: 280px; margin: 0 auto; padding: 10px; font-size: 12px; }
+          h3, p { text-align: center; margin: 4px 0; }
+          table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+          td { padding: 3px 0; border-bottom: 1px dashed #999; }
+          .tot { font-size: 15px; font-weight: bold; text-align: right; margin-top: 8px; }
+        </style></head><body>
+        <h3>${currentData.settings.shopName}</h3>
+        <p>${currentData.settings.shopAddress || ''}</p>
+        <p><strong>Code: ${b.checkingCode}</strong></p>
+        <p>${b.date} | ${b.time}</p>
+        <p>Customer: ${b.customerName}</p>
+        <hr/>
+        <table>${rows}</table>
+        <div class="tot">Total: Rs. ${b.grandTotal}</div>
+        <div style="text-align:right;">Status: ${b.status}${b.udhaarAmount > 0 ? ' (Baqi: Rs.' + b.udhaarAmount + ')' : ''}</div>
+        <hr/>
+        <p>Shukriya! Dobara tashreef layein.</p>
+        <script>window.print();<\/script>
+        </body></html>
+      `);
+      win.document.close();
+    }
+
+    async function toggleCalendar() {
+      const el = document.getElementById('calendarSec');
+      if (el.style.display === 'none') {
+        el.style.display = 'block';
+        const res = await fetch('/api/calendar');
+        const data = await res.json();
+        document.getElementById('calBody').innerHTML = data.days.map(d => `
+          <tr>
+            <td><strong>${d.date}</strong></td>
+            <td>${d.bills}</td>
+            <td>Rs. ${d.totalSale}</td>
+            <td>Rs. ${d.cashIn}</td>
+            <td>Rs. ${d.udhaar}</td>
+            <td>Rs. ${d.expenses}</td>
+            <td><button class="btn-primary" style="padding:4px 8px;font-size:11px;" onclick="document.getElementById('datePicker').value='${d.date}';loadDashboard();window.scrollTo(0,0);">Open</button></td>
+          </tr>
+        `).join('');
+      } else {
+        el.style.display = 'none';
+      }
+    }
+
+    document.getElementById('datePicker').addEventListener('change', loadDashboard);
+    loadDashboard();
+    setInterval(loadDashboard, 5000);
+  </script>
+</body>
+</html>
