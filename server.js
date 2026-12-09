@@ -42,6 +42,10 @@ app.post('/webhook', async (req, res) => {
           await handleIncomingMessage(from, message.text.body, 'text');
         } else if (message.type === 'audio') {
           await handleIncomingMessage(from, '', 'audio', message.audio?.id);
+        } else if (message.type === 'interactive') {
+          const btnId = message.interactive?.button_reply?.id || null;
+          const btnTitle = message.interactive?.button_reply?.title || '';
+          await handleIncomingMessage(from, btnTitle, 'interactive', null, btnId);
         }
       }
       return res.sendStatus(200);
@@ -120,10 +124,12 @@ app.get('/api/dashboard', async (req, res) => {
   const totalUdhaar = Number(dayBills.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
   const totalExpense = Number(dayExpenses.reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2));
 
+  const allUdhaar = db.bills.filter((b) => Number(b.udhaarAmount || 0) > 0);
   res.json({
     date,
     settings: db.settings,
     items: db.items,
+    allUdhaar,
     stats: {
       billCount: dayBills.length,
       totalSale,
