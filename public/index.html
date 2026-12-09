@@ -125,13 +125,15 @@
       </div>
 
       <div class="card">
-        <h2>📦 Rate List Update Karein</h2>
-        <div style="display:flex;gap:6px;margin-bottom:8px;">
-          <input type="text" id="itemName" placeholder="Item (e.g. Aalu)" style="flex:1;" />
-          <input type="text" id="itemUnit" placeholder="kg/pcs" style="width:65px;" />
-          <input type="number" id="itemRate" placeholder="Rate" style="width:75px;" />
+        <h2>📦 Rate List & Stock Update Karein</h2>
+        <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+          <input type="text" id="itemName" placeholder="Item (e.g. Aalu)" style="flex:1;min-width:110px;" />
+          <input type="text" id="itemUnit" placeholder="kg/pcs" style="width:60px;" />
+          <input type="number" id="itemRate" placeholder="Rate" style="width:70px;" />
+          <input type="number" id="itemStock" placeholder="Stock" style="width:70px;" />
           <button class="btn-primary" onclick="saveRateItem()">Save</button>
         </div>
+        <div id="rateStockList" style="font-size:12px;color:#334155;max-height:170px;overflow-y:auto;"></div>
       </div>
     </div>
   </div>
@@ -226,6 +228,7 @@
       }
 
       document.getElementById('expList').innerHTML = data.expenses.map(e => `<div>• ${e.title}: <strong>Rs. ${e.amount}</strong> (${e.time})</div>`).join('');
+      document.getElementById('rateStockList').innerHTML = data.items.map(i => `<div style='padding:2px 0;border-bottom:1px dashed #e2e8f0;'>• <strong>${i.name}</strong>: Rs. ${i.rate}/${i.unit}${i.stock !== null && i.stock !== undefined ? ' | Stock: <strong>' + i.stock + ' ' + i.unit + '</strong>' : ''}</div>`).join('');
     }
 
     function addCounterItem() {
@@ -282,14 +285,16 @@
       const name = document.getElementById('itemName').value;
       const unit = document.getElementById('itemUnit').value || 'kg';
       const rate = document.getElementById('itemRate').value;
+      const stock = document.getElementById('itemStock').value;
       if (!name || !rate) return;
       await fetch('/api/items', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, unit, rate })
+        body: JSON.stringify({ name, unit, rate, stock })
       });
       document.getElementById('itemName').value = '';
       document.getElementById('itemRate').value = '';
+      document.getElementById('itemStock').value = '';
       loadDashboard();
     }
 
