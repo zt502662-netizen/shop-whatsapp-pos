@@ -4,7 +4,11 @@ const {
   getPendingDraft,
   setPendingDraft,
   clearPendingDraft,
+  writeDb,
+  getTodayDateString,
   createBill,
+  getCustomerUdhaarSummary,
+  applyCustomerPayment,
   markBillPaid,
   upsertRateItems,
 } = require('./db');
@@ -170,11 +174,16 @@ async function callAIJson(systemPrompt, userMessage) {
 
 function extractShortcutCode(rawText) {
   const t = (rawText || '').trim();
-  // Match trailing digits even if spaced like "1 2 3 4", "1 2 3", "1 2"
+  // Match leading "12 Zohaib" or "1 2 Zohaib"
+  const lead = t.match(/^(?:code\s*)?(1\s*2)(?:\s+(.+))?$/i);
+  if (lead) {
+    return { code: '12', cleanText: (lead[2] || '').trim() };
+  }
+  // Match trailing digits even if spaced like "1 2 3 4", "1 2 3", "1 2", "999"
   const m = t.match(/(?:code\s*)?((?:\d\s*){2,4})[.،!?\s]*$/i);
   if (!m) return { code: '', cleanText: t };
   const digits = m[1].replace(/\s+/g, '');
-  if (['1234', '123', '12'].includes(digits)) {
+  if (['1234', '123', '12', '999'].includes(digits)) {
     const cleanText = t.slice(0, m.index).trim();
     return { code: digits, cleanText };
   }
@@ -183,23 +192,94 @@ function extractShortcutCode(rawText) {
 
 async function formatUdhaarReply(db, filterName = '') {
   const unpaid = (db.bills || []).filter((b) => Number(b.udhaarAmount || 0) > 0);
-  const filtered = filterName
-    ? unpaid.filter((b) => b.customerName.toLowerCase().includes(filterName.toLowerCase()))
-    : unpaid;
+  const cleanFilter = (filterName || '').replace(/^(udhaar|khata|hisab|check|dikhao|batao)\s*/i, '').trim();
 
-  if (filtered.length === 0) {
-    return filterName
-      ? `✅ *${filterName}* ke naam koi udhaar baqi nahi hai.`
-      : `✅ Abhi kisi ka koi udhaar baqi nahi hai.`;
+  if (!cleanFilter) {
+    if (unpaid.length === 0) return { text: `✅ Abhi kisi ka koi udhaar baqi nahi hai.`, matchedCustomer: null };
+    // Group by customerName
+    const grouped = {};
+    for (const b of unpaid) {
+      const key = (b.customerName || 'Unknown').trim();
+      const norm = key.toLowerCase();
+      if (!grouped[norm]) grouped[norm] = { name: key, count: 0, total: 0 };
+      grouped[norm].count += 1;
+      grouped[norm].total = Number((grouped[norm].total + Number(b.udhaarAmount || 0)).toFixed(2));
+    }
+    const list = Object.values(grouped).sort((a, b) => b.total - a.total);
+    const grand = Number(list.reduce((s, g) => s + g.total, 0).toFixed(2));
+    const lines = list
+      .slice(0, 30)
+      .map((g, i) => `${i + 1}. *${g.name}* (${g.count} baar) — Baqi: *Rs. ${g.total}*`)
+      .join('\n');
+    return {
+      text: `📒 *Udhaar Khata (${list.length} Customers)*\n\n${lines}\n\n💰 *Kul Baqi Udhaar: Rs. ${grand}*\n\n_Kisi ek ka hisab dekhne ya pay karne ke liye likhein: *12 Zohaib*_`,
+      matchedCustomer: null,
+    };
   }
 
+  const filtered = unpaid.filter((b) => b.customerName.toLowerCase().includes(cleanFilter.toLowerCase()));
+  if (filtered.length === 0) {
+    return { text: `✅ *${cleanFilter}* ke naam koi udhaar baqi nahi hai.`, matchedCustomer: null };
+  }
+
+  const customerName = filtered[0].customerName;
   const total = Number(filtered.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
   const lines = filtered
-    .slice(0, 30)
-    .map((b, i) => `${i + 1}. *${b.customerName}* — *Rs. ${b.udhaarAmount}* (📅 ${b.date} | ⏰ ${b.time} | ${b.checkingCode})`)
-    .join('\n');
+    .slice(0, 20)
+    .map((b, i) => {
+      const itemsSummary = (b.items || [])
+        .map((it) => `${it.name} (${it.qty} ${it.unit} - Rs.${it.total})`)
+        .join(', ');
+      const paidNote = Number(b.paidAmount || 0) > 0 ? ` | Jama: Rs.${b.paidAmount}` : '';
+      return `${i + 1}. *Rs. ${b.udhaarAmount}*${paidNote} (${b.date} ${b.time})\n   📦 ${itemsSummary}`;
+    })
+    .join('\n\n');
 
-  return `📒 *Udhaar Khata (${filtered.length} bills)*\n\n${lines}\n\n💰 *Kul Baqi Udhaar: Rs. ${total}*`;
+  return {
+    text: `📒 *${customerName} ka Udhaar Khata (${filtered.length} baar)*\n\n${lines}\n\n💰 *Kul Baqi Udhaar: Rs. ${total}*`,
+    matchedCustomer: customerName,
+    totalDue: total,
+  };
+}
+
+function buildDailyReportText(db, titlePrefix = '📊 *Aaj ka Mukammal Hisab-Kitab (999)*') {
+  const today = getTodayDateString();
+  const dayBills = (db.bills || []).filter((b) => b.date === today);
+  const dayExpenses = (db.expenses || []).filter((e) => e.date === today);
+
+  const totalSale = Number(dayBills.reduce((s, b) => s + Number(b.grandTotal || 0), 0).toFixed(2));
+  const totalCash = Number(dayBills.reduce((s, b) => s + Number(b.paidAmount || 0), 0).toFixed(2));
+  const totalUdhaar = Number(dayBills.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
+  const totalExpense = Number(dayExpenses.reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2));
+  const netCash = Number((totalCash - totalExpense).toFixed(2));
+
+  const trackedItems = (db.items || []).filter((i) => i.stock !== null && i.stock !== undefined);
+  const lowStock = trackedItems.filter((i) => Number(i.stock) <= 2);
+
+  const invLines = trackedItems.length === 0
+    ? '_Koi stock track nahi ho raha (1234 bol kar stock add karein)._'
+    : trackedItems
+        .map((i) => {
+          const warn = Number(i.stock) <= 2 ? ' ⚠️ *KAM HAI*' : '';
+          return `• ${i.name}: *${i.stock} ${i.unit}*${warn}`;
+        })
+        .join('\n');
+
+  const lowNote = lowStock.length > 0
+    ? `\n\n🚨 *Kam Stock Alert:* ${lowStock.map((i) => `${i.name} (${i.stock} ${i.unit})`).join(', ')}`
+    : '';
+
+  return (
+    `${titlePrefix}\n` +
+    `📅 Tareekh: *${today}*\n\n` +
+    `🧾 Kul Bills: *${dayBills.length}*\n` +
+    `📈 Kul Sale (Selling): *Rs. ${totalSale}*\n` +
+    `💵 Cash Wasool: *Rs. ${totalCash}*\n` +
+    `📒 Aaj ka Udhaar: *Rs. ${totalUdhaar}*\n` +
+    `💸 Aaj ka Kharcha: *Rs. ${totalExpense}*\n` +
+    `💰 *Galle mein Cash Hona Chahiye: Rs. ${netCash}*\n\n` +
+    `📦 *Inventory / Bacha Hua Stock:*\n${invLines}${lowNote}`
+  );
 }
 
 async function parseBillWithAI(messageText, db) {
@@ -263,6 +343,32 @@ function formatItemLine(it, idx, showRemainingStock = false) {
   return `${idx + 1}. ${it.name} (${it.qty} ${it.unit}) — *Rs. ${it.total}*${stkNote}`;
 }
 
+async function proceedToUdhaarAmountOrExistingCheck(from, pending) {
+  const existing = await getCustomerUdhaarSummary(pending.customerName);
+  if (existing.bills.length > 0 && !pending.khataConfirmed) {
+    pending.matchedExistingName = existing.matchedName;
+    await setPendingDraft(from, pending);
+    await sendWhatsAppButtons(
+      from,
+      `📂 *${existing.matchedName}* ka pehle se *Rs. ${existing.totalUdhaar}* udhaar chal raha hai (${existing.bills.length} baar).\n\nKya ye wahi purana customer hai ya naya customer?`,
+      [
+        { id: 'KHATA_EXISTING', title: '📂 Purana Khata' },
+        { id: 'KHATA_NEW', title: '🆕 Naya Customer' },
+      ]
+    );
+    return;
+  }
+  await setPendingDraft(from, pending);
+  await sendWhatsAppButtons(
+    from,
+    `📒 *${pending.customerName}* ka Total Bill *Rs. ${pending.grandTotal}* hai.\nUdhaar kaise likhna hai?`,
+    [
+      { id: 'UDHAAR_FULL', title: '🔴 Total Udhaar' },
+      { id: 'UDHAAR_PARTIAL', title: '🟡 Half / Kuch Cash' },
+    ]
+  );
+}
+
 async function sendDraftPreview(from, draft, db) {
   const normalized = normalizeDraftItems(db.items, draft.items);
   draft.items = normalized;
@@ -293,6 +399,7 @@ async function finalizeAndSendBill(from, draft, db) {
     customerPhone: from,
     items: draft.items,
     paymentType: draft.paymentType || 'paid',
+    paidAmount: draft.paidAmount !== undefined ? draft.paidAmount : null,
     source: draft.source || 'WhatsApp',
     rawMessage: draft.rawMessage || '',
   });
@@ -320,25 +427,122 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
   const pending = await getPendingDraft(from);
 
   // Handle interactive button clicks
-  if (buttonId === 'BILL_OK' || buttonId === 'BILL_UDHAAR') {
+  if (buttonId === 'BILL_OK') {
     if (!pending) {
       await sendWhatsAppMessage(from, `Koi pending bill nahi hai. Naya bill banane ke liye saman bolein ya likhein.`);
       return;
     }
-    if (buttonId === 'BILL_UDHAAR') {
-      pending.paymentType = 'udhaar';
-    }
+    pending.paymentType = 'paid';
+    pending.paidAmount = null;
     if (!pending.customerName) {
       pending.awaitingName = true;
-      pending.pendingAction = buttonId === 'BILL_UDHAAR' ? 'udhaar' : 'paid';
+      pending.pendingAction = 'paid';
       await setPendingDraft(from, pending);
-      const actionMsg = buttonId === 'BILL_UDHAAR'
-        ? `📒 *Kis naam se Udhaar save karna hai?* (Naam bol kar ya likh kar bhejein — Date aur Time khud save ho jayenge):`
-        : `👤 *Kis naam se Bill save aur Print karna hai?* (Naam bol kar ya likh kar bhejein):`;
-      await sendWhatsAppMessage(from, actionMsg);
+      await sendWhatsAppMessage(from, `👤 *Kis naam se Bill save aur Print karna hai?* (Naam bol kar ya likh kar bhejein):`);
       return;
     }
     await finalizeAndSendBill(from, pending, db);
+    return;
+  }
+
+  if (buttonId === 'BILL_UDHAAR') {
+    if (!pending) {
+      await sendWhatsAppMessage(from, `Koi pending bill nahi hai. Naya bill banane ke liye saman bolein ya likhein.`);
+      return;
+    }
+    pending.paymentType = 'udhaar';
+    pending.khataConfirmed = false;
+    if (!pending.customerName) {
+      pending.awaitingName = true;
+      pending.pendingAction = 'udhaar_choose';
+      await setPendingDraft(from, pending);
+      await sendWhatsAppMessage(from, `📒 *Kis naam se Udhaar save karna hai?* (Naam bol kar ya likh kar bhejein — Date aur Time khud save ho jayenge):`);
+      return;
+    }
+    await proceedToUdhaarAmountOrExistingCheck(from, pending);
+    return;
+  }
+
+  if (buttonId === 'KHATA_EXISTING') {
+    if (!pending) return;
+    pending.customerName = pending.matchedExistingName || pending.customerName;
+    pending.khataConfirmed = true;
+    await proceedToUdhaarAmountOrExistingCheck(from, pending);
+    return;
+  }
+
+  if (buttonId === 'KHATA_NEW') {
+    if (!pending) return;
+    pending.awaitingName = true;
+    pending.khataConfirmed = true;
+    pending.pendingAction = 'udhaar_choose';
+    await setPendingDraft(from, pending);
+    await sendWhatsAppMessage(
+      from,
+      `🆕 Naye customer ka alag naam likhein ya bolein (jaise: *${pending.customerName} 2* ya *${pending.customerName} Gali 4*):`
+    );
+    return;
+  }
+
+  if (buttonId === 'UDHAAR_CHECK_ONLY') {
+    if (pending && pending.payTargetCustomer) await clearPendingDraft(from);
+    await sendWhatsAppMessage(from, `✅ Theek hai, hisab check ho gaya.`);
+    return;
+  }
+
+  if (buttonId === 'UDHAAR_PAY_START') {
+    if (!pending || !pending.payTargetCustomer) {
+      await sendWhatsAppMessage(from, `Pehle *12 Naam* likh kar customer ka udhaar kholein (jaise: *12 Zohaib*).`);
+      return;
+    }
+    const summary = await getCustomerUdhaarSummary(pending.payTargetCustomer);
+    await sendWhatsAppButtons(
+      from,
+      `💰 *${summary.matchedName}* ka kul udhaar *Rs. ${summary.totalUdhaar}* hai.\nKitna jama karwana hai?`,
+      [
+        { id: 'PAY_FULL', title: `✅ Total (Rs.${summary.totalUdhaar})`.slice(0, 20) },
+        { id: 'PAY_HALF', title: '🟡 Half / Kuch Pay' },
+      ]
+    );
+    return;
+  }
+
+  if (buttonId === 'PAY_FULL') {
+    if (!pending || !pending.payTargetCustomer) return;
+    const res = await applyCustomerPayment(pending.payTargetCustomer, null);
+    await clearPendingDraft(from);
+    await sendWhatsAppMessage(
+      from,
+      `✅ *Total Udhaar Jama Ho Gaya!*\n👤 Customer: *${res.customerName}*\n💵 Jama Rakam: *Rs. ${res.paidNow}*\n📌 Baqi Udhaar: *Rs. ${res.remaining}*`
+    );
+    return;
+  }
+
+  if (buttonId === 'PAY_HALF') {
+    if (!pending || !pending.payTargetCustomer) return;
+    pending.awaitingPayCash = true;
+    await setPendingDraft(from, pending);
+    await sendWhatsAppMessage(from, `💵 *${pending.payTargetCustomer}* ne abhi kitna Cash diya hai? (Sirf rakam likhein ya bolein):`);
+    return;
+  }
+
+  if (buttonId === 'UDHAAR_FULL') {
+    if (!pending) return;
+    pending.paymentType = 'udhaar';
+    pending.paidAmount = 0;
+    await finalizeAndSendBill(from, pending, db);
+    return;
+  }
+
+  if (buttonId === 'UDHAAR_PARTIAL') {
+    if (!pending) return;
+    pending.paymentType = 'udhaar';
+    pending.awaitingPartialCash = true;
+    await setPendingDraft(from, pending);
+    await sendWhatsAppMessage(
+      from,
+      `💵 Total Bill *Rs. ${pending.grandTotal}* hai.\nCustomer ne abhi kitna *Cash* diya hai? (Sirf rakam likhein ya bolein, jaise: *100*)`
+    );
     return;
   }
 
@@ -376,6 +580,34 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
 
   // Handle pending draft states (awaitingName, editing, or quick voice/text "ok"/"change")
   if (pending) {
+    if (pending.awaitingPayCash) {
+      const m = text.match(/(\d+(?:\.\d+)?)/);
+      if (!m) {
+        await sendWhatsAppMessage(from, `💵 Barah-e-karam sahi rakam likhein ya bolein (jaise: *200*):`);
+        return;
+      }
+      const res = await applyCustomerPayment(pending.payTargetCustomer, Number(m[1]));
+      await clearPendingDraft(from);
+      await sendWhatsAppMessage(
+        from,
+        `✅ *Udhaar Payment Jama Ho Gayi!*\n👤 Customer: *${res.customerName}*\n💵 Jama Hua: *Rs. ${res.paidNow}*\n📌 Baqi Udhaar: *Rs. ${res.remaining}*`
+      );
+      return;
+    }
+
+    if (pending.awaitingPartialCash) {
+      const m = text.match(/(\d+(?:\.\d+)?)/);
+      if (!m) {
+        await sendWhatsAppMessage(from, `💵 Barah-e-karam sahi cash rakam likhein ya bolein (jaise: *100*):`);
+        return;
+      }
+      const cashGiven = Number(m[1]);
+      pending.paidAmount = Math.min(cashGiven, Number(pending.grandTotal || cashGiven));
+      pending.awaitingPartialCash = false;
+      await finalizeAndSendBill(from, pending, db);
+      return;
+    }
+
     if (pending.awaitingName) {
       const cleanName = text.replace(/^(naam|name|customer)\s*(hai|:)?\s*/i, '').trim();
       if (!cleanName || cleanName.length < 2) {
@@ -384,6 +616,12 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
       }
       pending.customerName = cleanName;
       pending.awaitingName = false;
+      if (pending.pendingAction === 'udhaar_choose') {
+        pending.paymentType = 'udhaar';
+        pending.pendingAction = null;
+        await proceedToUdhaarAmountOrExistingCheck(from, pending);
+        return;
+      }
       if (pending.pendingAction) {
         pending.paymentType = pending.pendingAction === 'udhaar' ? 'udhaar' : 'paid';
         pending.pendingAction = null;
@@ -431,9 +669,28 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
   // Shortcut Code Detection: 12 = View Udhaar, 123 = Udhaar (Bill or Wasool), 1234 = Rate List & Inventory
   const { code: shortcutCode, cleanText } = extractShortcutCode(text);
 
+  if (['12', '123', '1234', '999'].includes(shortcutCode) && db.settings.ownerPhone !== from) {
+    db.settings.ownerPhone = from;
+    await writeDb(db);
+  }
+
   if (shortcutCode === '12') {
-    const reply = await formatUdhaarReply(db, cleanText);
-    await sendWhatsAppMessage(from, reply);
+    const res = await formatUdhaarReply(db, cleanText);
+    if (res.matchedCustomer) {
+      await setPendingDraft(from, { payTargetCustomer: res.matchedCustomer });
+      await sendWhatsAppButtons(from, res.text, [
+        { id: 'UDHAAR_PAY_START', title: '💰 Pay (Wasool)' },
+        { id: 'UDHAAR_CHECK_ONLY', title: '✅ Sirf Check' },
+      ]);
+    } else {
+      await sendWhatsAppMessage(from, res.text);
+    }
+    return;
+  }
+
+  if (shortcutCode === '999') {
+    const report = buildDailyReportText(db);
+    await sendWhatsAppMessage(from, report);
     return;
   }
 
@@ -540,4 +797,5 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
 module.exports = {
   sendWhatsAppMessage,
   handleIncomingMessage,
+  buildDailyReportText,
 };

@@ -13,7 +13,7 @@ const {
   addExpense,
   getCalendarReport,
 } = require('./db');
-const { handleIncomingMessage } = require('./whatsapp');
+const { handleIncomingMessage, sendWhatsAppMessage, buildDailyReportText } = require('./whatsapp');
 
 const app = express();
 app.use(express.json());
@@ -198,9 +198,38 @@ app.post('/api/simulate-whatsapp', async (req, res) => {
   res.json({ ok: true });
 });
 
+function startNightlyInventoryAlert() {
+  setInterval(async () => {
+    try {
+      const pkNow = new Date().toLocaleTimeString('en-GB', {
+        timeZone: 'Asia/Karachi',
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      // Trigger nightly summary & low-stock alert between 20:30 and 20:35 PKT (8:30 PM)
+      if (pkNow >= '20:30' && pkNow <= '20:35') {
+        const db = await readDb();
+        const today = getTodayDateString();
+        const ownerPhone = (process.env.OWNER_PHONE || db.settings.ownerPhone || '').trim();
+        if (ownerPhone && db.settings.lastNightAlertDate !== today) {
+          db.settings.lastNightAlertDate = today;
+          await writeDb(db);
+          const msg = buildDailyReportText(db, '🌙 *Raat 8:30 PM — Dukan Inventory aur Hisab Report*');
+          await sendWhatsAppMessage(ownerPhone, msg);
+          console.log('Sent nightly 8:30 PM inventory & hisab alert to', ownerPhone);
+        }
+      }
+    } catch (err) {
+      console.error('Nightly alert error:', err.message);
+    }
+  }, 60 * 1000);
+}
+
 const PORT = process.env.PORT || 3000;
 initDb().then(() => {
   app.listen(PORT, () => {
     console.log(`Shop WhatsApp POS running at http://localhost:${PORT}`);
+    startNightlyInventoryAlert();
   });
 });

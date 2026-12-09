@@ -273,6 +273,49 @@ async function getBillByCodeOrId(codeOrId) {
   return { bill, settings: db.settings };
 }
 
+async function getCustomerUdhaarSummary(nameQuery) {
+  const db = await readDb();
+  const q = (nameQuery || '').trim().toLowerCase();
+  if (!q) return { matchedName: '', bills: [], totalUdhaar: 0 };
+  const bills = (db.bills || []).filter(
+    (b) => Number(b.udhaarAmount || 0) > 0 && b.customerName.toLowerCase().includes(q)
+  );
+  const totalUdhaar = Number(bills.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
+  const matchedName = bills.length > 0 ? bills[0].customerName : nameQuery.trim();
+  return { matchedName, bills, totalUdhaar };
+}
+
+async function applyCustomerPayment(nameQuery, cashAmount = null) {
+  const db = await readDb();
+  const q = (nameQuery || '').trim().toLowerCase();
+  // Sort oldest first (FIFO) so oldest udhaar bills settle first
+  const unpaid = (db.bills || [])
+    .filter((b) => Number(b.udhaarAmount || 0) > 0 && b.customerName.toLowerCase().includes(q))
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+
+  if (unpaid.length === 0) return { ok: false, paidNow: 0, remaining: 0, customerName: nameQuery };
+
+  const totalBefore = Number(unpaid.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
+  let toApply = cashAmount === null || cashAmount === undefined ? totalBefore : Math.min(Number(cashAmount) || 0, totalBefore);
+  const paidNow = Number(toApply.toFixed(2));
+  const nowStr = `${getTodayDateString()} ${getCurrentTimeString()}`;
+
+  for (const b of unpaid) {
+    if (toApply <= 0) break;
+    const due = Number(b.udhaarAmount || 0);
+    const take = Math.min(due, toApply);
+    b.paidAmount = Number((Number(b.paidAmount || 0) + take).toFixed(2));
+    b.udhaarAmount = Number((due - take).toFixed(2));
+    b.status = b.udhaarAmount <= 0 ? 'PAID' : 'PARTIAL';
+    if (b.status === 'PAID') b.paidAt = nowStr;
+    toApply = Number((toApply - take).toFixed(2));
+  }
+
+  await writeDb(db);
+  const remaining = Number((totalBefore - paidNow).toFixed(2));
+  return { ok: true, customerName: unpaid[0].customerName, paidNow, remaining, totalBefore };
+}
+
 async function markBillPaid(billId) {
   const db = await readDb();
   const bill = db.bills.find((b) => b.id === billId);
@@ -336,6 +379,8 @@ module.exports = {
   upsertRateItems,
   createBill,
   getBillByCodeOrId,
+  getCustomerUdhaarSummary,
+  applyCustomerPayment,
   markBillPaid,
   addExpense,
   getCalendarReport,
