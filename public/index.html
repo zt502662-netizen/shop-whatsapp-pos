@@ -233,7 +233,7 @@
       document.getElementById('allUdhaarBox').innerHTML = udhaarList.length === 0
         ? '<span style="color:#16a34a;">Koi udhaar baqi nahi hai.</span>'
         : '<table><thead><tr><th>Tareekh</th><th>Naam</th><th>Code</th><th>Baqi Udhaar</th><th>Action</th></tr></thead><tbody>' +
-          udhaarList.map(u => `<tr><td>${u.date}</td><td><strong>${u.customerName}</strong><br><small>${u.customerPhone}</small></td><td>${u.checkingCode}</td><td><strong style="color:#dc2626;">Rs. ${u.udhaarAmount}</strong></td><td><button class="btn-pay" onclick="payBill('${u.id}')">💰 Wasool</button></td></tr>`).join('') +
+          udhaarList.map(u => { const its = (u.items||[]).map(it => `${it.name} (${it.qty}${it.unit})`).join(', '); return `<tr><td>${u.date}<br><small>${u.time||''}</small></td><td><strong>${u.customerName}</strong><br><small style="color:#475569;">${its}</small></td><td>${u.checkingCode}</td><td><strong style="color:#dc2626;">Rs. ${u.udhaarAmount}</strong>${u.paidAmount>0?'<br><small>Jama: Rs.'+u.paidAmount+'</small>':''}</td><td><button class="btn-pay" onclick="payBill('${u.id}')">💰 Wasool</button></td></tr>`; }).join('') +
           '</tbody></table>';
 document.getElementById('expList').innerHTML = data.expenses.map(e => `<div>• ${e.title}: <strong>Rs. ${e.amount}</strong> (${e.time})</div>`).join('');
       document.getElementById('rateStockList').innerHTML = data.items.map(i => `<div style='padding:2px 0;border-bottom:1px dashed #e2e8f0;'>• <strong>${i.name}</strong>: Rs. ${i.rate}/${i.unit}${i.stock !== null && i.stock !== undefined ? ' | Stock: <strong>' + i.stock + ' ' + i.unit + '</strong>' : ''}</div>`).join('');
