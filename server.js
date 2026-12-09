@@ -6,7 +6,9 @@ const {
   readDb,
   writeDb,
   getTodayDateString,
+  upsertRateItems,
   createBill,
+  getBillByCodeOrId,
   markBillPaid,
   addExpense,
   getCalendarReport,
@@ -35,6 +37,7 @@ app.post('/webhook', async (req, res) => {
       const message = body.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
       if (message) {
         const from = message.from;
+        console.log(`Incoming WhatsApp ${message.type} from ${from}`);
         if (message.type === 'text') {
           await handleIncomingMessage(from, message.text.body, 'text');
         } else if (message.type === 'audio') {
@@ -48,6 +51,53 @@ app.post('/webhook', async (req, res) => {
     console.error('Webhook error:', err);
     return res.sendStatus(200);
   }
+});
+
+// Direct 1-click Thermal/Normal Receipt Print page (linked from WhatsApp)
+app.get('/print/:code', async (req, res) => {
+  const { bill, settings } = await getBillByCodeOrId(req.params.code);
+  if (!bill) {
+    return res.status(404).send('<h3>Bill nahi mila (Invalid Checking Code).</h3>');
+  }
+  const rows = bill.items
+    .map(
+      (it) =>
+        `<tr><td>${it.name} (${it.qty} ${it.unit} × ${it.rate})</td><td style="text-align:right;">Rs.${it.total}</td></tr>`
+    )
+    .join('');
+
+  res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Print ${bill.checkingCode}</title>
+  <style>
+    body { font-family: monospace; width: 300px; margin: 16px auto; padding: 10px; font-size: 13px; color: #000; }
+    h3, p { text-align: center; margin: 4px 0; }
+    table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+    td { padding: 4px 0; border-bottom: 1px dashed #999; }
+    .tot { font-size: 16px; font-weight: bold; text-align: right; margin-top: 8px; }
+    .print-btn { display: block; width: 100%; padding: 10px; margin-top: 14px; background: #0f172a; color: #fff; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; }
+    @media print { .print-btn { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <h3>${settings.shopName}</h3>
+  <p>${settings.shopAddress || ''}</p>
+  <p><strong>Code: ${bill.checkingCode}</strong></p>
+  <p>${bill.date} | ${bill.time}</p>
+  <p>Customer: ${bill.customerName}</p>
+  <hr />
+  <table>${rows}</table>
+  <div class="tot">Total: Rs. ${bill.grandTotal}</div>
+  <div style="text-align:right;">Status: ${bill.status}${bill.udhaarAmount > 0 ? ' (Baqi: Rs.' + bill.udhaarAmount + ')' : ''}</div>
+  <hr />
+  <p>Shukriya! Dobara tashreef layein.</p>
+  <button class="print-btn" onclick="window.print()">🖨️ Print Raseed</button>
+  <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); };</script>
+</body>
+</html>`);
 });
 
 // PIN Check for Security
@@ -65,10 +115,10 @@ app.get('/api/dashboard', async (req, res) => {
   const dayBills = db.bills.filter((b) => b.date === date);
   const dayExpenses = db.expenses.filter((e) => e.date === date);
 
-  const totalSale = dayBills.reduce((s, b) => s + Number(b.grandTotal || 0), 0);
-  const totalCash = dayBills.reduce((s, b) => s + Number(b.paidAmount || 0), 0);
-  const totalUdhaar = dayBills.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0);
-  const totalExpense = dayExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
+  const totalSale = Number(dayBills.reduce((s, b) => s + Number(b.grandTotal || 0), 0).toFixed(2));
+  const totalCash = Number(dayBills.reduce((s, b) => s + Number(b.paidAmount || 0), 0).toFixed(2));
+  const totalUdhaar = Number(dayBills.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
+  const totalExpense = Number(dayExpenses.reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2));
 
   res.json({
     date,
@@ -80,7 +130,7 @@ app.get('/api/dashboard', async (req, res) => {
       totalCash,
       totalUdhaar,
       totalExpense,
-      netCash: totalCash - totalExpense,
+      netCash: Number((totalCash - totalExpense).toFixed(2)),
     },
     bills: dayBills,
     expenses: dayExpenses,
@@ -117,25 +167,16 @@ app.post('/api/expenses', async (req, res) => {
 });
 
 app.post('/api/items', async (req, res) => {
-  const { name, unit, rate, shopName, shopAddress } = req.body;
+  const { name, unit, rate, stock, shopName, shopAddress } = req.body;
   const db = await readDb();
   if (shopName) db.settings.shopName = shopName;
   if (shopAddress) db.settings.shopAddress = shopAddress;
+  if (shopName || shopAddress) await writeDb(db);
+
   if (name && rate) {
-    const existing = db.items.find((i) => i.name.toLowerCase() === name.trim().toLowerCase());
-    if (existing) {
-      existing.rate = Number(rate);
-      existing.unit = unit || existing.unit;
-    } else {
-      db.items.push({
-        id: 'item-' + Date.now(),
-        name: name.trim(),
-        unit: unit || 'kg',
-        rate: Number(rate),
-      });
-    }
+    const out = await upsertRateItems([{ name, unit, rate, stock }]);
+    return res.json({ ok: true, items: out.allItems, settings: out.settings });
   }
-  await writeDb(db);
   res.json({ ok: true, items: db.items, settings: db.settings });
 });
 

@@ -1,4 +1,4 @@
-const { readDb, createBill } = require('./db');
+const { readDb, createBill, upsertRateItems } = require('./db');
 
 async function sendWhatsAppMessage(to, text) {
   const token = (process.env.WHATSAPP_TOKEN || '').trim();
@@ -56,7 +56,7 @@ async function transcribeWhatsAppAudio(mediaId) {
     formData.append('language', 'ur');
     formData.append(
       'prompt',
-      'آلو، پیاز، ٹماٹر، میدہ، بیسن، چاول، کھیرا، مٹر، چپس کا پیکٹ، کلو، روپے، بل، ادھار، کیش، نوٹ کر لو'
+      'لیز کا پیکٹ، بسکٹ، ریو، آلو، پیاز، ٹماٹر، کھیرا، میدہ، بیسن، چاول، مٹر، ایک پاؤ، آدھا کلو، کلو، اسٹاک، ریٹ لسٹ، کوڈ 123، کوڈ 1234، روپے، بل، ادھار، کیش، نوٹ کر لو'
     );
 
     const groqRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -78,16 +78,33 @@ async function parseBillWithAI(messageText, db) {
   if (!geminiKey && !groqKey) return null;
 
   const rateListText = db.items
-    .map((i) => `- ${i.name} (${i.unit}): Rs. ${i.rate}`)
+    .map((i) => {
+      const stk = i.stock !== null && i.stock !== undefined ? ` | Stock: ${i.stock} ${i.unit}` : '';
+      return `- ${i.name} (${i.unit}): Rs. ${i.rate}${stk}`;
+    })
     .join('\n');
 
   const systemPrompt =
-    `You are a smart Shop Billing & Khata AI for "${db.settings.shopName}".\n` +
-    `Shop Rate List:\n${rateListText}\n\n` +
-    `Task: Analyze the customer/shopkeeper message and return ONLY valid JSON (no markdown, no backticks).\n` +
-    `- If the message lists items bought/ordered (e.g. "1 kilo maida, 1 besan, 1 chips, Bilal ke naam udhaar"), set "isBill": true, extract "customerName" (or "Walk-in Customer"), "paymentType" ("paid" or "udhaar"), and "items": [{"name": "...", "qty": 1, "unit": "kg"|"pcs", "rate": number}]. Use Shop Rate List rates if the user didn't mention a price; if an item is not in the rate list and no price was spoken, set rate: 0.\n` +
-    `- If it is just a greeting or question (e.g. "Aalu ka rate kya hai?"), set "isBill": false and provide a short, polite Roman Urdu reply in "replyText".\n` +
-    `JSON format:\n{"isBill": true/false, "customerName": "...", "paymentType": "paid"|"udhaar", "items": [{"name":"...","qty":1,"unit":"kg","rate":120}], "replyText": "..."}`;
+    `You are a smart Shop Billing, Rate-List & Stock AI for "${db.settings.shopName}".\n` +
+    `Current Shop Rate List & Stock:\n${rateListText}\n\n` +
+    `Task: Analyze the message and return ONLY valid JSON (no markdown, no backticks).\n` +
+    `Choose one of 3 intents:\n` +
+    `1) "intent": "rate_update" — When the shopkeeper dictates item rates and/or available stock (e.g. "Lays ka packet 50 ka hai, aalu 50 rupay kilo mere paas 7 kilo pade hain, tamatar 30 kilo 9 kilo stock, code 123").\n` +
+    `   - Extract "ownerCode" (digits spoken at the end/start like "123" or "1234", or "" if not spoken).\n` +
+    `   - Extract "items": [{"name": "...", "unit": "kg"|"pcs", "rate": number, "stock": number|null}].\n` +
+    `2) "intent": "bill" — When items are being sold/ordered/billed.\n` +
+    `   - Convert Pakistani/Urdu weight fractions accurately into kg:\n` +
+    `     * "paav" / "ek paav" = 0.25 kg\n` +
+    `     * "aadha kilo" / "half kg" = 0.5 kg\n` +
+    `     * "pauna kilo" / "3 paav" = 0.75 kg\n` +
+    `     * "sawa kilo" = 1.25 kg\n` +
+    `     * "derh kilo" = 1.5 kg\n` +
+    `     * "100 gram" = 0.1 kg, "250 gram" = 0.25 kg, "500 gram" = 0.5 kg\n` +
+    `   - Use Shop Rate List rates if the user didn't mention a price; if an item is not in the rate list and no price was spoken, set rate: 0.\n` +
+    `   - Extract "customerName" (or "Walk-in Customer"), "paymentType" ("paid" or "udhaar"), and "items": [{"name": "...", "qty": number, "unit": "kg"|"pcs", "rate": number}].\n` +
+    `3) "intent": "chat" — If it is a greeting or rate/stock question (e.g. "Ek paav tamatar kitne ka hai?", "Aalu kitna stock hai?"). Answer accurately using the Rate List & Stock in "replyText" (Roman Urdu).\n\n` +
+    `JSON format:\n` +
+    `{"intent": "rate_update"|"bill"|"chat", "ownerCode": "123", "customerName": "...", "paymentType": "paid"|"udhaar", "items": [{"name":"...","qty":1,"unit":"kg","rate":120,"stock":null}], "replyText": "..."}`;
 
   let rawJsonText = null;
 
@@ -172,12 +189,43 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
   if (!parsed) {
     await sendWhatsAppMessage(
       from,
-      `Assalam-o-Alaikum! *${db.settings.shopName}*\nBill note karne ke liye saman bol kar ya likh kar bhejein (jaise: *1 kilo aalu, 1 kilo pyaaz, 1 chips*).`
+      `Assalam-o-Alaikum! *${db.settings.shopName}*\nBill note karne ke liye saman bol kar ya likh kar bhejein (jaise: *1 paav tamatar, 1 kilo aalu, 1 Lays*).\n\nRate list/stock save karne ke liye items ke rate aur stock bol kar aakhir mein code *123* ya *1234* bolein.`
     );
     return;
   }
 
-  if (!parsed.isBill || !parsed.items || parsed.items.length === 0) {
+  // 1) Voice/Text Rate List & Stock Update
+  if (parsed.intent === 'rate_update') {
+    const validPin = String(process.env.SHOP_PIN || '1234');
+    const spokenCode = String(parsed.ownerCode || '').replace(/\s+/g, '');
+    if (spokenCode !== '123' && spokenCode !== validPin) {
+      await sendWhatsAppMessage(
+        from,
+        `🔒 Rate List aur Stock save karne ke liye message ke aakhir mein apna security code (*123* ya *${validPin}*) zaroor bolein/likhein.`
+      );
+      return;
+    }
+    if (!parsed.items || parsed.items.length === 0) {
+      await sendWhatsAppMessage(from, `❌ Koi item aur rate samajh nahi aaya. Dobara bolein.`);
+      return;
+    }
+    const result = await upsertRateItems(parsed.items);
+    const lines = result.saved
+      .map((it, idx) => {
+        const stk = it.stock !== null && it.stock !== undefined ? ` | Stock: ${it.stock} ${it.unit}` : '';
+        return `${idx + 1}. *${it.name}* — Rs. ${it.rate}/${it.unit}${stk}`;
+      })
+      .join('\n');
+
+    await sendWhatsAppMessage(
+      from,
+      `✅ *Rate List aur Stock Save Ho Gaya!*\n\n${lines}\n\n_Ab aap "1 paav tamatar" ya koi bhi bill bol kar banwa sakte hain._`
+    );
+    return;
+  }
+
+  // 2) Chat / Rate / Stock Inquiry
+  if (parsed.intent === 'chat' || !parsed.items || parsed.items.length === 0) {
     await sendWhatsAppMessage(
       from,
       parsed.replyText || `Assalam-o-Alaikum! Saman likhwane ke liye items ke naam aur quantity bhejein.`
@@ -185,6 +233,7 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
     return;
   }
 
+  // 3) Create Bill + Deduct Stock + Direct Print Link
   const bill = await createBill({
     customerName: parsed.customerName || 'WhatsApp Customer',
     customerPhone: from,
@@ -195,8 +244,14 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
   });
 
   const itemLines = bill.items
-    .map((it, idx) => `${idx + 1}. ${it.name} (${it.qty} ${it.unit}) — Rs. ${it.total}`)
+    .map((it, idx) => {
+      const stkNote = it.remainingStock !== null && it.remainingStock !== undefined ? ` _(Baqi Stock: ${it.remainingStock} ${it.unit})_` : '';
+      return `${idx + 1}. ${it.name} (${it.qty} ${it.unit} × Rs.${it.rate}) — *Rs. ${it.total}*${stkNote}`;
+    })
     .join('\n');
+
+  const publicUrl = (process.env.PUBLIC_URL || 'https://shop-whatsapp-pos.onrender.com').replace(/\/+$/, '');
+  const printUrl = `${publicUrl}/print/${bill.checkingCode}`;
 
   const receiptMsg =
     `🧾 *${db.settings.shopName} — Bill Save Ho Gaya!*\n` +
@@ -206,7 +261,7 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
     `${itemLines}\n\n` +
     `💰 *Total Bill: Rs. ${bill.grandTotal}*\n` +
     `📌 Status: *${bill.status}*${bill.udhaarAmount > 0 ? ` (Baqi Udhaar: Rs. ${bill.udhaarAmount})` : ''}\n\n` +
-    `_(Website par Print button se raseed nikal sakte hain.)_`;
+    `🖨️ *Seedha Print Karein:*\n${printUrl}`;
 
   await sendWhatsAppMessage(from, receiptMsg);
 }

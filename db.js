@@ -6,15 +6,15 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'shop_db.json');
 
 const DEFAULT_ITEMS = [
-  { id: 'item-aalu', name: 'Aalu', unit: 'kg', rate: 120 },
-  { id: 'item-pyaaz', name: 'Pyaaz', unit: 'kg', rate: 180 },
-  { id: 'item-tamatar', name: 'Tamatar', unit: 'kg', rate: 150 },
-  { id: 'item-maida', name: 'Maida', unit: 'kg', rate: 160 },
-  { id: 'item-besan', name: 'Besan', unit: 'kg', rate: 280 },
-  { id: 'item-chawal', name: 'Chawal', unit: 'kg', rate: 320 },
-  { id: 'item-kheera', name: 'Kheera', unit: 'kg', rate: 100 },
-  { id: 'item-matar', name: 'Matar', unit: 'kg', rate: 220 },
-  { id: 'item-chips', name: 'Chips Packet', unit: 'pcs', rate: 50 },
+  { id: 'item-aalu', name: 'Aalu', unit: 'kg', rate: 120, stock: null },
+  { id: 'item-pyaaz', name: 'Pyaaz', unit: 'kg', rate: 180, stock: null },
+  { id: 'item-tamatar', name: 'Tamatar', unit: 'kg', rate: 150, stock: null },
+  { id: 'item-maida', name: 'Maida', unit: 'kg', rate: 160, stock: null },
+  { id: 'item-besan', name: 'Besan', unit: 'kg', rate: 280, stock: null },
+  { id: 'item-chawal', name: 'Chawal', unit: 'kg', rate: 320, stock: null },
+  { id: 'item-kheera', name: 'Kheera', unit: 'kg', rate: 100, stock: null },
+  { id: 'item-matar', name: 'Matar', unit: 'kg', rate: 220, stock: null },
+  { id: 'item-chips', name: 'Chips Packet', unit: 'pcs', rate: 50, stock: null },
 ];
 
 const DEFAULT_DB = {
@@ -98,6 +98,51 @@ function getCurrentTimeString() {
   });
 }
 
+function findMatchingItem(dbItems, itemName) {
+  const q = (itemName || '').trim().toLowerCase();
+  if (!q) return null;
+  return (
+    dbItems.find((r) => r.name.toLowerCase() === q) ||
+    dbItems.find((r) => q.includes(r.name.toLowerCase()) || r.name.toLowerCase().includes(q)) ||
+    null
+  );
+}
+
+async function upsertRateItems(itemsToSave) {
+  const db = await readDb();
+  const saved = [];
+
+  for (const raw of itemsToSave || []) {
+    const cleanName = (raw.name || '').trim();
+    if (!cleanName) continue;
+    const rate = Number(raw.rate);
+    const unit = (raw.unit || 'kg').trim() || 'kg';
+    const hasStock = raw.stock !== null && raw.stock !== undefined && raw.stock !== '' && !Number.isNaN(Number(raw.stock));
+    const stockVal = hasStock ? Number(Number(raw.stock).toFixed(2)) : null;
+
+    let existing = findMatchingItem(db.items, cleanName);
+    if (existing) {
+      if (!Number.isNaN(rate) && rate > 0) existing.rate = rate;
+      if (unit) existing.unit = unit;
+      if (hasStock) existing.stock = stockVal;
+      saved.push({ ...existing });
+    } else {
+      const newItem = {
+        id: 'item-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        name: cleanName,
+        unit,
+        rate: !Number.isNaN(rate) && rate > 0 ? rate : 0,
+        stock: stockVal,
+      };
+      db.items.push(newItem);
+      saved.push(newItem);
+    }
+  }
+
+  await writeDb(db);
+  return { saved, allItems: db.items, settings: db.settings };
+}
+
 async function createBill({
   customerName,
   customerPhone,
@@ -113,34 +158,38 @@ async function createBill({
 
   const normalizedItems = (items || []).map((it) => {
     const qty = Number(it.qty) || 1;
-    // Look up rate in shop's Rate List if missing or 0
+    const matched = findMatchingItem(db.items, it.name);
     let rate = Number(it.rate) || 0;
-    if (rate <= 0) {
-      const matched = db.items.find(
-        (r) =>
-          r.name.toLowerCase() === (it.name || '').toLowerCase() ||
-          (it.name || '').toLowerCase().includes(r.name.toLowerCase())
-      );
-      if (matched) rate = matched.rate;
+    let unit = it.unit || (matched ? matched.unit : 'pcs');
+    if (rate <= 0 && matched) {
+      rate = matched.rate;
     }
-    const total = Math.round(qty * rate);
+
+    let remainingStock = null;
+    if (matched && matched.stock !== null && matched.stock !== undefined) {
+      matched.stock = Math.max(0, Number((Number(matched.stock) - qty).toFixed(2)));
+      remainingStock = matched.stock;
+    }
+
+    const total = Number((qty * rate).toFixed(2));
     return {
-      name: it.name || 'Item',
-      qty,
-      unit: it.unit || 'pcs',
+      name: it.name || (matched ? matched.name : 'Item'),
+      qty: Number(qty.toFixed(3)),
+      unit,
       rate,
       total,
+      remainingStock,
     };
   });
 
-  const grandTotal = normalizedItems.reduce((sum, i) => sum + i.total, 0);
+  const grandTotal = Number(normalizedItems.reduce((sum, i) => sum + i.total, 0).toFixed(2));
   const actualPaid =
     paidAmount !== null && paidAmount !== undefined
       ? Number(paidAmount)
       : paymentType === 'udhaar'
       ? 0
       : grandTotal;
-  const udhaarAmount = Math.max(0, grandTotal - actualPaid);
+  const udhaarAmount = Math.max(0, Number((grandTotal - actualPaid).toFixed(2)));
   const status = udhaarAmount === 0 ? 'PAID' : actualPaid === 0 ? 'UDHAAR' : 'PARTIAL';
 
   const seq = db.nextBillSeq || 1001;
@@ -155,7 +204,7 @@ async function createBill({
     date,
     time,
     createdAt: new Date().toISOString(),
-    source, // 'WhatsApp Voice Note' | 'WhatsApp Text' | 'Counter'
+    source,
     rawMessage,
     customerName: customerName || 'Walk-in Customer',
     customerPhone: customerPhone || '-',
@@ -170,6 +219,15 @@ async function createBill({
   db.bills.unshift(bill);
   await writeDb(db);
   return bill;
+}
+
+async function getBillByCodeOrId(codeOrId) {
+  const db = await readDb();
+  const q = (codeOrId || '').trim().toLowerCase();
+  const bill = db.bills.find(
+    (b) => b.checkingCode.toLowerCase() === q || b.id.toLowerCase() === q
+  );
+  return { bill, settings: db.settings };
 }
 
 async function markBillPaid(billId) {
@@ -228,7 +286,9 @@ module.exports = {
   writeDb,
   getTodayDateString,
   getCurrentTimeString,
+  upsertRateItems,
   createBill,
+  getBillByCodeOrId,
   markBillPaid,
   addExpense,
   getCalendarReport,
