@@ -196,7 +196,7 @@ async function formatUdhaarReply(db, filterName = '') {
   const total = Number(filtered.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
   const lines = filtered
     .slice(0, 30)
-    .map((b, i) => `${i + 1}. *${b.customerName}* — *Rs. ${b.udhaarAmount}* (${b.date} | ${b.checkingCode})`)
+    .map((b, i) => `${i + 1}. *${b.customerName}* — *Rs. ${b.udhaarAmount}* (📅 ${b.date} | ⏰ ${b.time} | ${b.checkingCode})`)
     .join('\n');
 
   return `📒 *Udhaar Khata (${filtered.length} bills)*\n\n${lines}\n\n💰 *Kul Baqi Udhaar: Rs. ${total}*`;
@@ -271,16 +271,18 @@ async function sendDraftPreview(from, draft, db) {
   await setPendingDraft(from, draft);
 
   const lines = normalized.map((it, idx) => formatItemLine(it, idx, false)).join('\n');
+  const nameLabel = draft.customerName ? draft.customerName : '_Abhi nahi likha (OK/Udhaar par pucha jayega)_';
   const previewText =
     `📝 *Bill Check Karein (Draft)*\n` +
-    `👤 Naam: *${draft.customerName}*\n` +
+    `👤 Naam: *${nameLabel}*\n` +
     `📌 Type: *${draft.paymentType === 'udhaar' ? 'UDHAAR' : 'PAID (Cash)'}*\n\n` +
     `${lines}\n\n` +
     `💰 *Total Bill: Rs. ${grandTotal}*\n\n` +
-    `Agar sab theek hai to *OK (Print)* dabayein, ya tabdeeli ke liye *Change* dabayein:`;
+    `Neeche se option chunein:`;
 
   await sendWhatsAppButtons(from, previewText, [
     { id: 'BILL_OK', title: '✅ OK (Print)' },
+    { id: 'BILL_UDHAAR', title: '📒 Udhaar Likho' },
     { id: 'BILL_CHANGE', title: '✏️ Change' },
   ]);
 }
@@ -318,15 +320,22 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
   const pending = await getPendingDraft(from);
 
   // Handle interactive button clicks
-  if (buttonId === 'BILL_OK') {
+  if (buttonId === 'BILL_OK' || buttonId === 'BILL_UDHAAR') {
     if (!pending) {
       await sendWhatsAppMessage(from, `Koi pending bill nahi hai. Naya bill banane ke liye saman bolein ya likhein.`);
       return;
     }
+    if (buttonId === 'BILL_UDHAAR') {
+      pending.paymentType = 'udhaar';
+    }
     if (!pending.customerName) {
       pending.awaitingName = true;
+      pending.pendingAction = buttonId === 'BILL_UDHAAR' ? 'udhaar' : 'paid';
       await setPendingDraft(from, pending);
-      await sendWhatsAppMessage(from, `👤 Print karne se pehle *Customer ka Naam* zaroor batayein (bol kar ya likh kar bhejein):`);
+      const actionMsg = buttonId === 'BILL_UDHAAR'
+        ? `📒 *Kis naam se Udhaar save karna hai?* (Naam bol kar ya likh kar bhejein — Date aur Time khud save ho jayenge):`
+        : `👤 *Kis naam se Bill save aur Print karna hai?* (Naam bol kar ya likh kar bhejein):`;
+      await sendWhatsAppMessage(from, actionMsg);
       return;
     }
     await finalizeAndSendBill(from, pending, db);
@@ -375,6 +384,12 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
       }
       pending.customerName = cleanName;
       pending.awaitingName = false;
+      if (pending.pendingAction) {
+        pending.paymentType = pending.pendingAction === 'udhaar' ? 'udhaar' : 'paid';
+        pending.pendingAction = null;
+        await finalizeAndSendBill(from, pending, db);
+        return;
+      }
       await sendDraftPreview(from, pending, db);
       return;
     }
@@ -517,15 +532,6 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
 
   if (!draft.customerName || draft.customerName.toLowerCase() === 'walk-in customer') {
     draft.customerName = '';
-    draft.awaitingName = true;
-    await setPendingDraft(from, draft);
-    const norm = normalizeDraftItems(db.items, draft.items);
-    const estTotal = Number(norm.reduce((s, i) => s + i.total, 0).toFixed(2));
-    await sendWhatsAppMessage(
-      from,
-      `📝 Saman note ho gaya (Total: *Rs. ${estTotal}* — ${draft.paymentType === 'udhaar' ? 'UDHAAR' : 'PAID'}).\n\n👤 *Customer ka Naam batayein* (bill aur ${draft.paymentType === 'udhaar' ? 'udhaar khata' : 'print'} ke liye naam zaroori hai):`
-    );
-    return;
   }
 
   await sendDraftPreview(from, draft, db);
