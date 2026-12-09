@@ -389,11 +389,8 @@ async function sendDraftPreview(from, draft, db) {
   await setPendingDraft(from, draft);
 
   const lines = normalized.map((it, idx) => formatItemLine(it, idx, false)).join('\n');
-  const nameLabel = draft.customerName ? draft.customerName : '_Abhi nahi likha (OK/Udhaar par pucha jayega)_';
   const previewText =
-    `📝 *Bill Check Karein (Draft)*\n` +
-    `👤 Naam: *${nameLabel}*\n` +
-    `📌 Type: *${draft.paymentType === 'udhaar' ? 'UDHAAR' : 'PAID (Cash)'}*\n\n` +
+    `📝 *Bill Check Karein*\n\n` +
     `${lines}\n\n` +
     `💰 *Total Bill: Rs. ${grandTotal}*\n\n` +
     `Neeche se option chunein:`;
@@ -450,8 +447,7 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
       pending.awaitingName = true;
       pending.pendingAction = 'paid';
       await setPendingDraft(from, pending);
-      const hint = pending.customerName ? ` (Pehle "${pending.customerName}" bola tha)` : '';
-      await sendWhatsAppMessage(from, `👤 *Bill final aur Print karne se pehle Customer ka Naam batayein*${hint} (bol kar ya likh kar bhejein):`);
+      await sendWhatsAppMessage(from, `👤 *Customer ka Naam batayein* (bol kar ya likh kar bhejein):`);
       return;
     }
     await finalizeAndSendBill(from, pending, db);
@@ -469,8 +465,7 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
       pending.awaitingName = true;
       pending.pendingAction = 'udhaar_choose';
       await setPendingDraft(from, pending);
-      const hint = pending.customerName ? ` (Pehle "${pending.customerName}" bola tha)` : '';
-      await sendWhatsAppMessage(from, `📒 *Udhaar save karne se pehle Customer ka Naam batayein*${hint} (bol kar ya likh kar bhejein — Date aur Time khud save ho jayenge):`);
+      await sendWhatsAppMessage(from, `📒 *Kis naam se Udhaar save karna hai?* (Naam bol kar ya likh kar bhejein):`);
       return;
     }
     await proceedToUdhaarAmountOrExistingCheck(from, pending);
@@ -657,6 +652,7 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
       pending.paymentType = updated.paymentType || pending.paymentType;
       pending.items = updated.items;
       pending.editing = false;
+      pending.nameConfirmedAtEnd = false;
       pending.rawMessage = `${pending.rawMessage} | Edit: ${text}`;
       if (!pending.customerName) {
         pending.awaitingName = true;
