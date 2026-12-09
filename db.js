@@ -26,6 +26,7 @@ const DEFAULT_DB = {
   items: DEFAULT_ITEMS,
   bills: [],
   expenses: [],
+  pendingDrafts: {},
   nextBillSeq: 1001,
 };
 
@@ -61,12 +62,20 @@ function ensureLocalFile() {
 }
 
 async function readDb() {
+  let db;
   if (mongoConnected && ShopStateModel) {
     const doc = await ShopStateModel.findById('main_shop').lean();
-    if (doc && doc.data) return doc.data;
+    if (doc && doc.data) db = doc.data;
   }
-  ensureLocalFile();
-  return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  if (!db) {
+    ensureLocalFile();
+    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  }
+  if (!db.pendingDrafts) db.pendingDrafts = {};
+  if (!db.bills) db.bills = [];
+  if (!db.expenses) db.expenses = [];
+  if (!db.items) db.items = DEFAULT_ITEMS;
+  return db;
 }
 
 async function writeDb(data) {
@@ -106,6 +115,56 @@ function findMatchingItem(dbItems, itemName) {
     dbItems.find((r) => q.includes(r.name.toLowerCase()) || r.name.toLowerCase().includes(q)) ||
     null
   );
+}
+
+function normalizeDraftItems(dbItems, items) {
+  return (items || []).map((it) => {
+    let qty = Number(it.qty) || 1;
+    const matched = findMatchingItem(dbItems, it.name);
+    let rate = Number(it.rate) || 0;
+    let unit = (it.unit || (matched ? matched.unit : 'pcs')).toLowerCase().trim();
+
+    if (['paav', 'pao', 'pav', 'پاؤ', 'پاوہ'].includes(unit)) {
+      qty = qty * 0.25;
+      unit = 'kg';
+    } else if (['g', 'gm', 'gms', 'gram', 'grams', 'گرام'].includes(unit)) {
+      qty = qty / 1000;
+      unit = 'kg';
+    } else if (matched && matched.unit) {
+      unit = matched.unit;
+    }
+
+    if (rate <= 0 && matched) {
+      rate = matched.rate;
+    }
+
+    const total = Number((qty * rate).toFixed(2));
+    return {
+      name: it.name || (matched ? matched.name : 'Item'),
+      qty: Number(qty.toFixed(3)),
+      unit,
+      rate,
+      total,
+    };
+  });
+}
+
+async function getPendingDraft(phone) {
+  const db = await readDb();
+  return db.pendingDrafts?.[phone] || null;
+}
+
+async function setPendingDraft(phone, draft) {
+  const db = await readDb();
+  db.pendingDrafts[phone] = draft;
+  await writeDb(db);
+  return draft;
+}
+
+async function clearPendingDraft(phone) {
+  const db = await readDb();
+  delete db.pendingDrafts[phone];
+  await writeDb(db);
 }
 
 async function upsertRateItems(itemsToSave) {
@@ -156,42 +215,14 @@ async function createBill({
   const date = getTodayDateString();
   const time = getCurrentTimeString();
 
-  const normalizedItems = (items || []).map((it) => {
-    let qty = Number(it.qty) || 1;
+  const normalizedItems = normalizeDraftItems(db.items, items).map((it) => {
     const matched = findMatchingItem(db.items, it.name);
-    let rate = Number(it.rate) || 0;
-    let unit = (it.unit || (matched ? matched.unit : 'pcs')).toLowerCase().trim();
-
-    // Deterministic unit conversion if AI returns paav/pao/gram instead of kg
-    if (['paav', 'pao', 'pav', 'پاؤ', 'پاوہ'].includes(unit)) {
-      qty = qty * 0.25;
-      unit = 'kg';
-    } else if (['g', 'gm', 'gms', 'gram', 'grams', 'گرام'].includes(unit)) {
-      qty = qty / 1000;
-      unit = 'kg';
-    } else if (matched && matched.unit) {
-      unit = matched.unit;
-    }
-
-    if (rate <= 0 && matched) {
-      rate = matched.rate;
-    }
-
     let remainingStock = null;
     if (matched && matched.stock !== null && matched.stock !== undefined) {
-      matched.stock = Math.max(0, Number((Number(matched.stock) - qty).toFixed(2)));
+      matched.stock = Math.max(0, Number((Number(matched.stock) - it.qty).toFixed(2)));
       remainingStock = matched.stock;
     }
-
-    const total = Number((qty * rate).toFixed(2));
-    return {
-      name: it.name || (matched ? matched.name : 'Item'),
-      qty: Number(qty.toFixed(3)),
-      unit,
-      rate,
-      total,
-      remainingStock,
-    };
+    return { ...it, remainingStock };
   });
 
   const grandTotal = Number(normalizedItems.reduce((sum, i) => sum + i.total, 0).toFixed(2));
@@ -298,6 +329,10 @@ module.exports = {
   writeDb,
   getTodayDateString,
   getCurrentTimeString,
+  normalizeDraftItems,
+  getPendingDraft,
+  setPendingDraft,
+  clearPendingDraft,
   upsertRateItems,
   createBill,
   getBillByCodeOrId,
