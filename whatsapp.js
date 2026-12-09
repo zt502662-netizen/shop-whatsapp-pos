@@ -446,11 +446,12 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
     }
     pending.paymentType = 'paid';
     pending.paidAmount = null;
-    if (!pending.customerName) {
+    if (!pending.nameConfirmedAtEnd) {
       pending.awaitingName = true;
       pending.pendingAction = 'paid';
       await setPendingDraft(from, pending);
-      await sendWhatsAppMessage(from, `👤 *Kis naam se Bill save aur Print karna hai?* (Naam bol kar ya likh kar bhejein):`);
+      const hint = pending.customerName ? ` (Pehle "${pending.customerName}" bola tha)` : '';
+      await sendWhatsAppMessage(from, `👤 *Bill final aur Print karne se pehle Customer ka Naam batayein*${hint} (bol kar ya likh kar bhejein):`);
       return;
     }
     await finalizeAndSendBill(from, pending, db);
@@ -464,11 +465,12 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
     }
     pending.paymentType = 'udhaar';
     pending.khataConfirmed = false;
-    if (!pending.customerName) {
+    if (!pending.nameConfirmedAtEnd) {
       pending.awaitingName = true;
       pending.pendingAction = 'udhaar_choose';
       await setPendingDraft(from, pending);
-      await sendWhatsAppMessage(from, `📒 *Kis naam se Udhaar save karna hai?* (Naam bol kar ya likh kar bhejein — Date aur Time khud save ho jayenge):`);
+      const hint = pending.customerName ? ` (Pehle "${pending.customerName}" bola tha)` : '';
+      await sendWhatsAppMessage(from, `📒 *Udhaar save karne se pehle Customer ka Naam batayein*${hint} (bol kar ya likh kar bhejein — Date aur Time khud save ho jayenge):`);
       return;
     }
     await proceedToUdhaarAmountOrExistingCheck(from, pending);
@@ -628,6 +630,7 @@ async function handleIncomingMessage(from, rawText, messageType = 'text', mediaI
       }
       pending.customerName = cleanName;
       pending.awaitingName = false;
+      pending.nameConfirmedAtEnd = true;
       if (pending.pendingAction === 'udhaar_choose') {
         pending.paymentType = 'udhaar';
         pending.pendingAction = null;
