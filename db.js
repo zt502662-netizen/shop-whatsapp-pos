@@ -157,10 +157,22 @@ async function createBill({
   const time = getCurrentTimeString();
 
   const normalizedItems = (items || []).map((it) => {
-    const qty = Number(it.qty) || 1;
+    let qty = Number(it.qty) || 1;
     const matched = findMatchingItem(db.items, it.name);
     let rate = Number(it.rate) || 0;
-    let unit = it.unit || (matched ? matched.unit : 'pcs');
+    let unit = (it.unit || (matched ? matched.unit : 'pcs')).toLowerCase().trim();
+
+    // Deterministic unit conversion if AI returns paav/pao/gram instead of kg
+    if (['paav', 'pao', 'pav', 'پاؤ', 'پاوہ'].includes(unit)) {
+      qty = qty * 0.25;
+      unit = 'kg';
+    } else if (['g', 'gm', 'gms', 'gram', 'grams', 'گرام'].includes(unit)) {
+      qty = qty / 1000;
+      unit = 'kg';
+    } else if (matched && matched.unit) {
+      unit = matched.unit;
+    }
+
     if (rate <= 0 && matched) {
       rate = matched.rate;
     }

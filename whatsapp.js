@@ -93,13 +93,19 @@ async function parseBillWithAI(messageText, db) {
     `   - Extract "ownerCode" (digits spoken at the end/start like "123" or "1234", or "" if not spoken).\n` +
     `   - Extract "items": [{"name": "...", "unit": "kg"|"pcs", "rate": number, "stock": number|null}].\n` +
     `2) "intent": "bill" — When items are being sold/ordered/billed.\n` +
-    `   - Convert Pakistani/Urdu weight fractions accurately into kg:\n` +
-    `     * "paav" / "ek paav" = 0.25 kg\n` +
-    `     * "aadha kilo" / "half kg" = 0.5 kg\n` +
-    `     * "pauna kilo" / "3 paav" = 0.75 kg\n` +
+    `   - CRITICAL: If an item in Shop Rate List is sold per "kg", ALWAYS return "unit": "kg" and convert Pakistani/Urdu weight fractions into decimal kg in "qty" (NEVER return qty: 1 for paav/gram!):\n` +
+    `     * "aadha paav" / "half paav" = 0.125 kg\n` +
+    `     * "paav" / "ek paav" / "1 paav" / "pao" / "paawa" / "ایک پاؤ" / "پاوہ" = 0.25 kg\n` +
+    `     * "derh paav" / "1.5 paav" / "ڈیڑھ پاؤ" = 0.375 kg\n` +
+    `     * "do paav" / "aadha kilo" / "half kg" / "آدھا کلو" = 0.5 kg\n` +
+    `     * "teen paav" / "3 paav" / "pauna kilo" / "تین پاؤ" = 0.75 kg\n` +
     `     * "sawa kilo" = 1.25 kg\n` +
     `     * "derh kilo" = 1.5 kg\n` +
-    `     * "100 gram" = 0.1 kg, "250 gram" = 0.25 kg, "500 gram" = 0.5 kg\n` +
+    `     * "dhai kilo" = 2.5 kg\n` +
+    `     * "100 gram" = 0.1 kg, "250 gram" = 0.25 kg, "500 gram" = 0.5 kg, "750 gram" = 0.75 kg\n` +
+    `   - Example: If Chawal is Rs. 200/kg and user says "ek paav chawal", return {"name":"Chawal","qty":0.25,"unit":"kg","rate":200}.\n` +
+    `   - Example: If user says "derh paav chawal", return {"name":"Chawal","qty":0.375,"unit":"kg","rate":200}.\n` +
+    `   - Example: If user says "teen paav chawal", return {"name":"Chawal","qty":0.75,"unit":"kg","rate":200}.\n` +
     `   - Use Shop Rate List rates if the user didn't mention a price; if an item is not in the rate list and no price was spoken, set rate: 0.\n` +
     `   - Extract "customerName" (or "Walk-in Customer"), "paymentType" ("paid" or "udhaar"), and "items": [{"name": "...", "qty": number, "unit": "kg"|"pcs", "rate": number}].\n` +
     `3) "intent": "chat" — If it is a greeting or rate/stock question (e.g. "Ek paav tamatar kitne ka hai?", "Aalu kitna stock hai?"). Answer accurately using the Rate List & Stock in "replyText" (Roman Urdu).\n\n` +
