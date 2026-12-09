@@ -225,18 +225,29 @@ async function formatUdhaarReply(db, filterName = '') {
   const customerName = filtered[0].customerName;
   const total = Number(filtered.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
   const lines = filtered
-    .slice(0, 20)
+    .slice(0, 15)
     .map((b, i) => {
-      const itemsSummary = (b.items || [])
-        .map((it) => `${it.name} (${it.qty} ${it.unit} - Rs.${it.total})`)
-        .join(', ');
-      const paidNote = Number(b.paidAmount || 0) > 0 ? ` | Jama: Rs.${b.paidAmount}` : '';
-      return `${i + 1}. *Rs. ${b.udhaarAmount}*${paidNote} (${b.date} ${b.time})\n   📦 ${itemsSummary}`;
+      const itemLines = (b.items || [])
+        .map((it) => `  • ${it.name} (${it.qty} ${it.unit}) — Rs. ${it.total}`)
+        .join('\n');
+      const paidAmt = Number(b.paidAmount || 0);
+      const grand = Number(b.grandTotal || 0);
+      const payLine = paidAmt > 0
+        ? `🧾 *Total Bill:* Rs. ${grand}\n💵 *Cash Diya Tha:* Rs. ${paidAmt}\n📌 *Baqi Udhaar:* Rs. ${b.udhaarAmount}`
+        : `📌 *Total Udhaar:* Rs. ${b.udhaarAmount}`;
+      return (
+        `*Bill #${i + 1}*\n` +
+        `👤 *Naam:* ${b.customerName}\n` +
+        `📅 *Date:* ${b.date}\n` +
+        `⏰ *Time:* ${b.time}\n` +
+        `📦 *Saman:*\n${itemLines}\n` +
+        `${payLine}`
+      );
     })
-    .join('\n\n');
+    .join('\n\n──────────────\n\n');
 
   return {
-    text: `📒 *${customerName} ka Udhaar Khata (${filtered.length} baar)*\n\n${lines}\n\n💰 *Kul Baqi Udhaar: Rs. ${total}*`,
+    text: `📒 *${customerName} ka Udhaar (${filtered.length} baar)*\n\n${lines}\n\n💰 *Kul Baqi Udhaar: Rs. ${total}*`,
     matchedCustomer: customerName,
     totalDue: total,
   };
@@ -246,39 +257,40 @@ function buildDailyReportText(db, titlePrefix = '📊 *Aaj ka Mukammal Hisab-Kit
   const today = getTodayDateString();
   const dayBills = (db.bills || []).filter((b) => b.date === today);
   const dayExpenses = (db.expenses || []).filter((e) => e.date === today);
+  const dayUdhaarPays = (db.paymentLogs || []).filter((p) => p.date === today);
 
   const totalSale = Number(dayBills.reduce((s, b) => s + Number(b.grandTotal || 0), 0).toFixed(2));
-  const totalCash = Number(dayBills.reduce((s, b) => s + Number(b.paidAmount || 0), 0).toFixed(2));
+  const billCash = Number(dayBills.reduce((s, b) => s + Number(b.paidAmount || 0), 0).toFixed(2));
+  const udhaarWasoolToday = Number(dayUdhaarPays.reduce((s, p) => s + Number(p.paidNow || 0), 0).toFixed(2));
+  const totalCashIn = Number((billCash + udhaarWasoolToday).toFixed(2));
   const totalUdhaar = Number(dayBills.reduce((s, b) => s + Number(b.udhaarAmount || 0), 0).toFixed(2));
   const totalExpense = Number(dayExpenses.reduce((s, e) => s + Number(e.amount || 0), 0).toFixed(2));
-  const netCash = Number((totalCash - totalExpense).toFixed(2));
+  const netCash = Number((totalCashIn - totalExpense).toFixed(2));
 
   const trackedItems = (db.items || []).filter((i) => i.stock !== null && i.stock !== undefined);
+  const okStock = trackedItems.filter((i) => Number(i.stock) > 2);
   const lowStock = trackedItems.filter((i) => Number(i.stock) <= 2);
 
   const invLines = trackedItems.length === 0
     ? '_Koi stock track nahi ho raha (1234 bol kar stock add karein)._'
-    : trackedItems
-        .map((i) => {
-          const warn = Number(i.stock) <= 2 ? ' ⚠️ *KAM HAI*' : '';
-          return `• ${i.name}: *${i.stock} ${i.unit}*${warn}`;
-        })
-        .join('\n');
+    : (okStock.length > 0 ? okStock.map((i) => `• ${i.name}: *${i.stock} ${i.unit}*`).join('\n') : '_Sab items kam stock mein hain._');
 
   const lowNote = lowStock.length > 0
-    ? `\n\n🚨 *Kam Stock Alert:* ${lowStock.map((i) => `${i.name} (${i.stock} ${i.unit})`).join(', ')}`
+    ? `\n\n⚠️ *Khatam Hone Wala Stock (Kam Hai):*\n` + lowStock.map((i) => `• ${i.name}: *${i.stock} ${i.unit}* ⚠️`).join('\n')
     : '';
+
+  const wasoolLine = udhaarWasoolToday > 0 ? `\n🤝 Purana Udhaar Wasool: *Rs. ${udhaarWasoolToday}*` : '';
 
   return (
     `${titlePrefix}\n` +
     `📅 Tareekh: *${today}*\n\n` +
-    `🧾 Kul Bills: *${dayBills.length}*\n` +
-    `📈 Kul Sale (Selling): *Rs. ${totalSale}*\n` +
-    `💵 Cash Wasool: *Rs. ${totalCash}*\n` +
+    `🧾 Aaj ke Bills: *${dayBills.length}*\n` +
+    `📈 Aaj ki Kul Sale: *Rs. ${totalSale}*\n` +
     `📒 Aaj ka Udhaar: *Rs. ${totalUdhaar}*\n` +
+    `💵 Aaj Cash Aaya: *Rs. ${totalCashIn}*${wasoolLine}\n` +
     `💸 Aaj ka Kharcha: *Rs. ${totalExpense}*\n` +
     `💰 *Galle mein Cash Hona Chahiye: Rs. ${netCash}*\n\n` +
-    `📦 *Inventory / Bacha Hua Stock:*\n${invLines}${lowNote}`
+    `📦 *Inventory (Bacha Hua Stock):*\n${invLines}${lowNote}`
   );
 }
 

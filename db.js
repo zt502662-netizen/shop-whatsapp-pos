@@ -26,6 +26,7 @@ const DEFAULT_DB = {
   items: DEFAULT_ITEMS,
   bills: [],
   expenses: [],
+  paymentLogs: [],
   pendingDrafts: {},
   nextBillSeq: 1001,
 };
@@ -74,6 +75,7 @@ async function readDb() {
   if (!db.pendingDrafts) db.pendingDrafts = {};
   if (!db.bills) db.bills = [];
   if (!db.expenses) db.expenses = [];
+  if (!db.paymentLogs) db.paymentLogs = [];
   if (!db.items) db.items = DEFAULT_ITEMS;
   return db;
 }
@@ -311,8 +313,18 @@ async function applyCustomerPayment(nameQuery, cashAmount = null) {
     toApply = Number((toApply - take).toFixed(2));
   }
 
-  await writeDb(db);
   const remaining = Number((totalBefore - paidNow).toFixed(2));
+  db.paymentLogs.unshift({
+    id: 'pay_' + Date.now(),
+    date: getTodayDateString(),
+    time: getCurrentTimeString(),
+    customerName: unpaid[0].customerName,
+    paidNow,
+    remaining,
+    type: remaining === 0 ? 'FULL PAY' : 'HALF PAY',
+  });
+
+  await writeDb(db);
   return { ok: true, customerName: unpaid[0].customerName, paidNow, remaining, totalBefore };
 }
 
